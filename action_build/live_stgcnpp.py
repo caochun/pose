@@ -2,7 +2,7 @@
 
 This is an A/B worker for the existing MotionBERT service.  It keeps the same
 status schema so the two workers can be compared without changing the pose
-monitor or Weixin integration.
+monitor or external messaging.
 """
 from __future__ import annotations
 

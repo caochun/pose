@@ -2,11 +2,13 @@
 
 基于 Orange Pi 5（RK3588）的实时姿态监控系统。使用 NPU 推理 YOLOv8-pose 模型，检测画面中的人是坐着还是站立，记录时长，并通过 RTSP 直播带标注的视频流。
 
-当前也已部署到 `192.168.30.192` 的 RK3576 设备：摄像头与推流约5fps，姿态推理约1fps，使用640输入的 RK3576 INT8 模型，支持多人物轨迹、外观档案及微信事件通知。当前设备服务配置见 `deploy/rk3576/pose_monitor.service`；微信查询、图片解读及人物命名见 [WEIXIN_COMMANDS.md](WEIXIN_COMMANDS.md)，插件源码在 `integrations/hermes/pose_queries/`。以下安装说明保留原 RK3588 配置。
+当前也已部署到 RK3576 设备，使用系统 Python、GStreamer 和 NPU 独立运行，支持多人物轨迹、外观档案及本地事件记录。当前服务使用 YOLO26n-pose RK3576 INT8 模型，每帧推理；部署配置见 `deploy/rk3576/pose_monitor.service`。动作候选由可选的 `pose_actions.service` 写入本地状态文件。以下安装说明保留原 RK3588 配置。
+
+项目无需聊天网关或消息平台。人物事件保存在 SQLite 和服务日志中，事件截图最多保留最新 8 张。
 
 设备还包含用于对比测试的 YOLO26n-pose RK3576 INT8 模型，源码输出解码和转换脚本位于 `pose_build/`；当前服务已切换到该模型，旧的 YOLOv8n-pose 文件保留在设备上用于回退。
 
-YOLO26 关键点接 MotionBERT 动作分类的独立实验位于 [action_build/README.md](action_build/README.md)。pose 会将最新人物关键点写到内存中的 `/run/pose/skeleton.json`，供采样与模型验证；动作候选尚未作为正式事件通知。
+YOLO26 关键点接 MotionBERT 动作分类的独立实验位于 [action_build/README.md](action_build/README.md)。pose 会将最新人物关键点写到内存中的 `/run/pose/skeleton.json`，供采样与模型验证；动作候选供本地视频叠加显示。
 
 ### RK3576 ReID 模型
 
@@ -375,6 +377,15 @@ RSS 超过 --infer-max-rss 阈值时子进程主动退出并重启，主进程�
 pip install "numpy<2" --force-reinstall
 ```
 
-## 十四、Hermes 微信抓帧命令
+## 十四、本地事件记录
 
-用户级 `media_delivery` 插件提供 `/rtsp` 命令，从默认流 `rtsp://localhost:8554/cam` 抓取一帧并发送到微信；也支持 `/rtsp rtsp://其他地址`。插件源码和安装步骤见 [Hermes 集成说明](integrations/hermes/README.md)。
+人物跟踪和姿态事件由本项目独立处理，写入 `person_profiles.sqlite3`，并输出到服务日志。
+事件截图保存在 `--event-media` 指定的目录（默认 `event_media`），最多保留最新 8 张。
+运行状态及骨架数据写入 `/run/pose/status.json` 和 `/run/pose/skeleton.json`。
+项目不调用聊天网关、外部视觉模型或消息发送接口。
+
+使用系统 Python 运行 `pose_monitor.py`；动作识别沿用独立的 ONNX 环境。
+服务管理命令：`systemctl start pose_monitor`、`systemctl stop pose_monitor`。
+可选动作识别服务：`systemctl start pose_actions`。
+
+验证：`python3 -m unittest discover -s tests -v`。

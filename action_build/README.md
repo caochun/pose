@@ -1,7 +1,7 @@
 # MotionBERT 动作识别实验
 
 YOLO26-pose 的 COCO 17 点可以接到 MotionBERT 的 NTU60 动作分类模型。
-这是独立的实验流程，候选动作没有接入微信事件，也没有常驻动作识别进程。
+这是独立的模型构建实验流程。运行时动作候选由 `pose_actions.service` 写入本地状态文件。
 正常 pose 服务仍推流约 5fps、推理约 1fps。
 
 ## 数据与模型约定

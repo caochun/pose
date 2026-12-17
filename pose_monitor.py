@@ -147,8 +147,7 @@ NMS_THRESH  = 0.45
 CONF_THRESH = 0.60
 _ACTIONS_STATUS = pathlib.Path('/run/pose/actions.json')
 
-# MotionBERT NTU-60 class order.  Keep this in the monitor as well as the
-# Hermes query integration so the RTSP overlay can be rendered independently.
+# MotionBERT NTU-60 class order for the local RTSP overlay.
 MOTION_LABELS_ZH = (
     '喝水', '吃东西', '刷牙', '梳头', '物品掉落', '拾起物品', '投掷', '坐下', '站起', '拍手',
     '阅读', '书写', '撕纸', '穿外套', '脱外套', '穿鞋', '脱鞋', '戴眼镜', '摘眼镜', '戴帽子',
@@ -809,8 +808,7 @@ class PoseMonitor:
     def __init__(self, model_path, camera='/dev/video0', log_file='pose_log.csv',
                  width=1280, height=720, rtsp_url=None, infer_every=3,
                  infer_max_rss=400, sit_remind_secs=1800,
-                 profile_db='person_profiles.sqlite3', event_media='event_media',
-                 weixin_target='weixin'):
+                 profile_db='person_profiles.sqlite3', event_media='event_media'):
         self.model_path    = model_path
         self.camera        = camera
         self._camera_auto   = camera in (None, '', 'auto')
@@ -825,12 +823,7 @@ class PoseMonitor:
         self.sit_remind_secs = sit_remind_secs
         self.profile_db = profile_db
         self.event_media = event_media
-        self.weixin_target = weixin_target
         self.events = PersonEventManager(profile_db, event_media)
-        if weixin_target != 'weixin':
-            self.events.notifier.close()
-            from person_events import WeixinNotifier
-            self.events.notifier = WeixinNotifier(weixin_target)
 
         # 姿态状态
         self.current_pose    = None
@@ -1374,9 +1367,7 @@ if __name__ == '__main__':
     parser.add_argument('--profile-db', default='person_profiles.sqlite3',
                         help='人物档案 SQLite 文件')
     parser.add_argument('--event-media', default='event_media',
-                        help='微信事件截图目录')
-    parser.add_argument('--weixin-target', default='weixin',
-                        help='Hermes 发送目标，默认 weixin')
+                        help='本地事件截图目录，最多保留8张')
     args = parser.parse_args()
 
     monitor = PoseMonitor(
@@ -1391,6 +1382,5 @@ if __name__ == '__main__':
         sit_remind_secs = args.sit_remind * 60,
         profile_db      = args.profile_db,
         event_media     = args.event_media,
-        weixin_target   = args.weixin_target,
     )
     monitor.run()

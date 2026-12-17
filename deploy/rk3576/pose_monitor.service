@@ -1,5 +1,5 @@
 [Unit]
-Description=Pose Monitor - RK3576 YOLOv8 Pose Detection
+Description=Pose Monitor - RK3576 YOLO26 Pose Detection
 Requires=mediamtx.service
 After=mediamtx.service
 

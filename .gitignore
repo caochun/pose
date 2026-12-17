@@ -50,3 +50,11 @@ rknn_model_zoo/
 
 # 系统镜像
 Orangepi5_*/
+
+# Additional local state and camera calibration outputs
+*.db
+*.db-*
+pose_build/rk-validation/
+pose_build/calib.txt
+reid_build/dataset.txt
+*.before-*

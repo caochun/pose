@@ -1,12 +1,9 @@
-"""Local multi-person tracking, appearance profiles, and Weixin events."""
+"""Local multi-person tracking, appearance profiles, and event records."""
 from __future__ import annotations
 
 import json
 import os
-import queue
-import shutil
 import sqlite3
-import subprocess
 import threading
 import time
 from datetime import datetime
@@ -70,77 +67,6 @@ class ReIDExtractor:
             self.rknn = None
 
 
-class WeixinNotifier:
-    def __init__(self, target="weixin", hermes_bin=None):
-        self.target = target
-        self.hermes_bin = hermes_bin or shutil.which("hermes") or "/root/.hermes/venvs/hermes/bin/hermes"
-        self._q = queue.Queue(maxsize=16)
-        self._failed_media = []
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._worker, name="weixin-notify", daemon=True)
-        self._thread.start()
-
-    def send(self, text, media=None, context=None):
-        try:
-            # Keep the attachment path separate until Hermes has uploaded it.
-            self._q.put_nowait((text, media, context or {}))
-        except queue.Full:
-            print("[Weixin] notification queue full; dropping event", flush=True)
-            if media:
-                Path(media).unlink(missing_ok=True)
-
-    def _worker(self):
-        while not self._stop.is_set():
-            try:
-                text, media, context = self._q.get(timeout=0.5)
-            except queue.Empty:
-                continue
-            helper = "/root/Develop/pose/hermes_plugins/pose_queries/vision.py"
-            python = os.getenv("HERMES_PYTHON", "/root/.hermes/venvs/hermes/bin/python")
-            delivered = False
-            # iLink sessions can recover when the user sends a new inbound message.
-            # Keep the event attachment and retry across that session refresh.
-            for attempt in range(1, 6):
-                try:
-                    p = subprocess.run(
-                        [python, helper, "event", "--target", self.target,
-                         "--text", text, "--media", str(Path(media).resolve()) if media else "",
-                         "--context", json.dumps(context, ensure_ascii=False)],
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        text=True, timeout=75, check=False,
-                    )
-                    if p.returncode == 0:
-                        delivered = True
-                        print("[Weixin] event sent", flush=True)
-                        if media:
-                            try:
-                                Path(media).unlink(missing_ok=True)
-                                print(f"[Weixin] attachment deleted: {media}", flush=True)
-                            except Exception as exc:
-                                print(f"[Weixin] attachment cleanup failed: {exc}", flush=True)
-                        break
-                    print(f"[Weixin] send failed attempt={attempt}/5 rc={p.returncode}: {p.stdout[-500:]}", flush=True)
-                except Exception as exc:
-                    print(f"[Weixin] send exception attempt={attempt}/5: {type(exc).__name__}", flush=True)
-                if attempt < 5:
-                    print("[Weixin] retrying event after 60s; send a message to refresh the Weixin session", flush=True)
-                    if self._stop.wait(60):
-                        break
-            if not delivered:
-                self._retain_failure(media)
-
-    def _retain_failure(self, media):
-        if not media:
-            return
-        self._failed_media.append(Path(media))
-        # Bound retained failed attachments; the user can request a fresh screenshot.
-        while len(self._failed_media) > 8:
-            self._failed_media.pop(0).unlink(missing_ok=True)
-
-    def close(self):
-        self._stop.set()
-
-
 class ProfileStore:
     def __init__(self, path):
         self.path = str(path)
@@ -165,8 +91,7 @@ class ProfileStore:
             track_id INTEGER NOT NULL, assigned_profile_id INTEGER,
             nearest_profile_id INTEGER, similarity REAL NOT NULL,
             mode TEXT NOT NULL)""")
-        # A single cross-process collection session is controlled by the
-        # Hermes command plugin and consumed by the monitor process.
+        # A single local collection session is consumed by the monitor process.
         self.db.execute("""CREATE TABLE IF NOT EXISTS reid_collection (
             id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER NOT NULL DEFAULT 0,
             profile_id INTEGER, track_id INTEGER, started_at REAL,
@@ -338,17 +263,11 @@ class PersonEventManager:
     MIN_MISSED_RESULTS = 20
     POSTURE_COOLDOWN = 300.0
 
-    def __init__(self, db_path, media_dir, notifier=None):
+    def __init__(self, db_path, media_dir):
         self.store = ProfileStore(db_path)
         self.media_dir = Path(media_dir)
         self.media_dir.mkdir(parents=True, exist_ok=True)
-        # Clean owned leftovers from earlier notifier runs, retaining the latest eight.
-        old_media = sorted(self.media_dir.glob("*_multi_person.jpg"), key=lambda p: p.stat().st_mtime)
-        for old in old_media[:-8]:
-            old.unlink(missing_ok=True)
-        self.notifier = notifier or WeixinNotifier()
-        if isinstance(self.notifier, WeixinNotifier):
-            self.notifier._failed_media = list(old_media[-8:])
+        self._prune_media()
         self.tracks = {}
         self.reid = ReIDExtractor()
         self.next_track_id = 1
@@ -538,7 +457,7 @@ class PersonEventManager:
     def emit(self, events, frame):
         if not events:
             return
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         path = self.media_dir / f"{stamp}_multi_person.jpg"
         media = str(path) if cv2.imwrite(str(path), frame, [int(cv2.IMWRITE_JPEG_QUALITY),82]) else None
         lines = []
@@ -551,11 +470,16 @@ class PersonEventManager:
                 lines.append(f"P{pid}（轨迹T{tid}）持续至少30秒未检测到，可能被遮挡或已离开；最后姿态：{pose}")
             else:
                 lines.append(f"P{pid}（轨迹T{tid}）姿态变化：{pose}")
-        context = {"captured_at": time.time(), "profile_ids": sorted({ev[2] for ev in events}),
-                   "events": [{"kind": ev[0], "track_id": ev[1], "profile_id": ev[2]} for ev in events],
-                   "detected": [{"track_id": tid, "profile_id": pid, "pose": pose}
-                                for tid, pid, pose in self.labels]}
-        self.notifier.send(f"人物事件（{len(events)}）\n" + "\n".join(lines), media, context)
+        print("[Events] " + "; ".join(lines), flush=True)
+        if media:
+            self._prune_media()
+
+    def _prune_media(self):
+        """Keep only the latest eight locally recorded event snapshots."""
+        images = sorted(self.media_dir.glob("*_multi_person.jpg"),
+                        key=lambda p: p.stat().st_mtime_ns)
+        for path in images[:-8]:
+            path.unlink(missing_ok=True)
 
     def close(self):
-        self.reid.close(); self.notifier.close(); self.store.close()
+        self.reid.close(); self.store.close()

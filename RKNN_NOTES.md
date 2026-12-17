@@ -188,3 +188,17 @@ rknn.build(
     dataset='calib_images.txt',   # 每行一个图片路径，约 100 张
 )
 ```
+
+## 五、RK3576 适配（2026-10）
+
+RK3588 导出的 `yolov8n-pose-320-rk3588-fp.rknn` 无法在 NanoPi-R76S 的 RK3576 NPU 上加载，报 `RKNN_ERR_MODEL_INVALID`。早期适配使用 `yolov8n_pose.rknn`（RKNN Toolkit 2.3.2，元数据 target platform 为 `rk3576`）并保存为：
+
+```text
+models/yolov8_pose/yolov8n-pose-640-rk3576-i8.rknn
+```
+
+该模型输入为 640×640，输出为三路 DFL 检测头（`(1,65,80,80)`、`(1,65,40,40)`、`(1,65,20,20)`）和一路 COCO-17 关键点张量（`(1,17,3,8400)`）。`pose_monitor.py` 已加入四路输出解码、DFL 解码和 NMS。由于 RK3576 上主进程的 RGA 叠加与推理进程并发可能阻塞，推理子进程使用 OpenCV 做 NV12→BGR，主进程仍使用 RGA 做视频叠加。
+
+模型来源：`Hanzo-Huang/rk3576-ai-demos` 的 `models/yolov8n_pose.rknn`；该仓库未记录原始模型许可证，生产使用前应确认授权。
+
+当前部署使用仓库中的 `models/yolo26_pose/yolo26n-pose-640-rk3576-i8.rknn`；以上 YOLOv8 文件为设备本地保留的历史回退模型，不随仓库提供。
